@@ -29,8 +29,6 @@ def forecast(
         enc_window, statistics = norm_module.normalize(enc_window)
     elif norm_method == 'RevIN':
         enc_window = norm_module(enc_window, 'norm')
-    elif norm_method == 'DishTS':
-        enc_window, _ = norm_module(enc_window, 'forward')
     else:  # Normalization from Non-stationary Transformer
         means = enc_window.mean(1, keepdim=True).detach()
         enc_window = enc_window - means
@@ -57,8 +55,6 @@ def forecast(
         pred = norm_module.de_normalize(pred, statistics)
     elif norm_method == 'RevIN':
         pred = norm_module(pred, 'denorm')
-    elif norm_method == 'DishTS':
-        pred = norm_module(pred, 'inverse')
     else:  # De-Normalization from Non-stationary Transformer
         pred = pred * (stdev[:, 0, :].unsqueeze(1).repeat(1, cfg.DATA.PRED_LEN, 1))
         pred = pred + (means[:, 0, :].unsqueeze(1).repeat(1, cfg.DATA.PRED_LEN, 1))

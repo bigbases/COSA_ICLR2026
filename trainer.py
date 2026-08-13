@@ -109,7 +109,7 @@ class Trainer:
                     with open(mkdir(self.cfg.RESULT_DIR) / "best_result.txt", 'w') as f:
                         f.write(f"Val/{tracking_meter.name}: {tracking_meter.avg}\tEpoch: {self.cur_epoch}")
                     self.save_best_model()
-                    if self.norm_method in ('RevIN', 'DishTS'):
+                    if self.norm_method == 'RevIN':
                         self.save_best_norm_module()
                     best_metric = tracking_meter.avg
             self.cur_epoch += 1

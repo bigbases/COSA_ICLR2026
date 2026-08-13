@@ -14,69 +14,55 @@ from utils.misc import prepare_inputs
 from config import get_norm_method
 import time
 
+ADAPTER_TYPES = ('Linear', 'MLP')
+
+
 class SimpleOutputAdapter(nn.Module):
-    def __init__(self, pred_len: int, buffer_context_size: int = 5, n_vars: int = 1, 
-                 var_wise_gating: bool = False, num_layers: int = 1, hidden_dim: int = 64):
+    def __init__(self, pred_len: int, buffer_context_size: int = 5, n_vars: int = 1,
+                 var_wise_gating: bool = False, adapter_type: str = 'Linear',
+                 hidden_dim: int = 64):
         super().__init__()
         self.pred_len = pred_len
         self.buffer_context_size = buffer_context_size
         self.n_vars = n_vars
         self.var_wise = var_wise_gating
-        self.num_layers = num_layers
+        self.adapter_type = adapter_type
         self.hidden_dim = hidden_dim
+
+        assert adapter_type in ADAPTER_TYPES, \
+            f"ADAPTER_TYPE must be one of {list(ADAPTER_TYPES)}, got {adapter_type!r}"
 
         input_dim = self.pred_len + self.buffer_context_size
         output_dim = self.pred_len
-        
+
         if self.var_wise:
-            if self.num_layers == 1:
-                self.fc_layers = nn.ModuleList([
-                    nn.Linear(input_dim, output_dim) for _ in range(n_vars)
-                ])
-            else:
-                self.fc_layers = nn.ModuleList([
-                    nn.Sequential(
-                        nn.Linear(input_dim, hidden_dim),
-                        nn.Tanh(),
-                        nn.Dropout(0.1),
-                        nn.Linear(hidden_dim, output_dim)
-                    ) for _ in range(n_vars)
-                ])
-            self.gate = nn.Parameter(torch.zeros(n_vars)) 
+            self.fc_layers = nn.ModuleList([
+                self._build_stack(input_dim, output_dim) for _ in range(n_vars)
+            ])
+            self.gate = nn.Parameter(torch.zeros(n_vars))
         else:
-            if self.num_layers == 1:
-                self.fc = nn.Linear(input_dim, output_dim)
-            else:
-                self.fc = nn.Sequential(
-                    nn.Linear(input_dim, hidden_dim),
-                    nn.Tanh(),
-                    nn.Dropout(0.1),
-                    nn.Linear(hidden_dim, output_dim)
-                )
+            self.fc = self._build_stack(input_dim, output_dim)
             self.gate = nn.Parameter(torch.zeros(1))
         self._initialize_parameters()
-        
+
+    def _build_stack(self, input_dim: int, output_dim: int):
+
+        if self.adapter_type == 'Linear':
+            return nn.Linear(input_dim, output_dim)
+
+        return nn.Sequential(
+            nn.Linear(input_dim, self.hidden_dim),
+            nn.Tanh(),
+            nn.Dropout(0.1),
+            nn.Linear(self.hidden_dim, output_dim),
+        )
+
     def _initialize_parameters(self):
-        if self.var_wise:
-            for fc_module in self.fc_layers:
-                if self.num_layers == 1:
-                    nn.init.xavier_uniform_(fc_module.weight, gain=0.1)
-                    nn.init.zeros_(fc_module.bias)
-                else:
-                    for layer in fc_module:
-                        if isinstance(layer, nn.Linear):
-                            nn.init.xavier_uniform_(layer.weight, gain=0.1)
-                            nn.init.zeros_(layer.bias)
-        else:
-            if self.num_layers == 1:
-                nn.init.xavier_uniform_(self.fc.weight, gain=0.1)
-                nn.init.zeros_(self.fc.bias)
-            else:
-                for layer in self.fc:
-                    if isinstance(layer, nn.Linear):
-                        nn.init.xavier_uniform_(layer.weight, gain=0.1)
-                        nn.init.zeros_(layer.bias)
-        
+        for module in self.modules():
+            if isinstance(module, nn.Linear):
+                nn.init.xavier_uniform_(module.weight, gain=0.1)
+                nn.init.zeros_(module.bias)
+
     def forward(self, y: torch.Tensor, context_data: torch.Tensor = None):
         if context_data is None:
             return y
@@ -121,33 +107,42 @@ class SimpleAdapter(nn.Module):
         self.test_loader = get_test_dataloader(cfg)
         self.test_data = self.test_loader.dataset.test
 
-        self.buffer_context_size = getattr(cfg.TTA.COSA, 'BUFFER_CONTEXT_SIZE', 5)
-        self.adapt_steps = getattr(cfg.TTA.COSA, 'STEPS', 20)
-        
-        self.paas_enabled = getattr(cfg.TTA.COSA, 'PAAS', False)
-        self.period_n = getattr(cfg.TTA.COSA, 'PERIOD_N', 1)
-        
-        self.fast_adaptation = getattr(cfg.TTA.COSA, 'FAST_ADAPTATION', False)
-        self.adaptive_lr = getattr(cfg.TTA.COSA, 'ADAPTIVE_LR', False) 
-        self.max_lr = getattr(cfg.TTA.COSA, 'MAX_LR', 0.005)
-        self.min_lr = getattr(cfg.TTA.COSA, 'MIN_LR', 0.0001)
-        self.convergence_threshold = getattr(cfg.TTA.COSA, 'CONVERGENCE_THRESHOLD', 1e-4)
-        self.var_wise_gating = getattr(cfg.TTA.COSA, 'VAR_WISE_GATING', False)
-        
-        self.save_csv = getattr(cfg.TTA.COSA, 'SAVE_CSV', False)
-        self.csv_predictions = [] 
+        self.batch_size = cfg.TTA.COSA.BATCH_SIZE
+        self.buffer_context_size = cfg.TTA.COSA.BUFFER_CONTEXT_SIZE
+        self.adapt_steps = cfg.TTA.COSA.STEPS
 
-        self.save_paas_csv = getattr(cfg.TTA.COSA, 'SAVE_PAAS_CSV', False)
+        self.paas_enabled = cfg.TTA.COSA.PAAS
+        self.period_n = cfg.TTA.COSA.PERIOD_N
+
+        self.fast_adaptation = cfg.TTA.COSA.FAST_ADAPTATION
+        self.adaptive_lr = cfg.TTA.COSA.ADAPTIVE_LR
+        self.max_lr = cfg.TTA.COSA.MAX_LR
+        self.min_lr = cfg.TTA.COSA.MIN_LR
+        self.convergence_threshold = cfg.TTA.COSA.CONVERGENCE_THRESHOLD
+        self.var_wise_gating = cfg.TTA.COSA.VAR_WISE_GATING
+
+        self.save_csv = cfg.TTA.COSA.SAVE_CSV
+        self.csv_predictions = []
+
+        self.save_paas_csv = cfg.TTA.COSA.SAVE_PAAS_CSV
         self.paas_batch_info = []
 
-        self.adapter_layers = getattr(cfg.TTA.COSA, 'ADAPTER_LAYERS', 1)
-        self.hidden_dim = getattr(cfg.TTA.COSA, 'HIDDEN_DIM', 64)
+        self.adapter_type = cfg.TTA.COSA.ADAPTER_TYPE
+        self.hidden_dim = cfg.TTA.COSA.HIDDEN_DIM
 
-        # Per-Batch LR Reset
-        self.per_batch_lr_reset = getattr(cfg.TTA.COSA, 'PER_BATCH_LR_RESET', True)
+        self.pogt = cfg.TTA.COSA.POGT
+        self.partial_adapt = cfg.TTA.COSA.PARTIAL_ADAPT
+        self.partial_steps = cfg.TTA.COSA.PARTIAL_STEPS or self.adapt_steps
+        self.adjust_pred = cfg.TTA.COSA.ADJUST_PRED
+        self.l2_reg = cfg.TTA.COSA.L2_REG
+
+        self.pred_step_end_dict = {}
+        self.pending_dict = {}
+
+        self.per_batch_lr_reset = cfg.TTA.COSA.PER_BATCH_LR_RESET
 
         self.loss_history = deque(maxlen=5)
-        self.current_lr = getattr(cfg.TTA.SOLVER, 'BASE_LR', 0.001) 
+        self.current_lr = cfg.TTA.SOLVER.BASE_LR
 
         self.sample_history = deque(maxlen=200) 
         self.current_time_idx = 0
@@ -160,13 +155,12 @@ class SimpleAdapter(nn.Module):
             buffer_context_size=self.buffer_context_size,
             n_vars=cfg.DATA.N_VAR,
             var_wise_gating=self.var_wise_gating,
-            num_layers=self.adapter_layers,
+            adapter_type=self.adapter_type,
             hidden_dim=self.hidden_dim
         ).cuda()
         
-        self.adapters_enabled = False
         self.step_count = 0
-        
+
         self._freeze_all_model_params()
         self._unfreeze_adapter_params()
         
@@ -204,18 +198,21 @@ class SimpleAdapter(nn.Module):
                 "trainable_params": trainable_params,
                 "total_params": total_sum
             }
-        }    
-        
+        }
+        return param_json
+
+
     def forward(self, enc_window, enc_window_stamp, dec_window, dec_window_stamp):
         raise NotImplementedError
     
     def reset(self):
         self._load_model_and_optimizer()
-        self.adapters_enabled = False
         self.step_count = 0
         
         self.loss_history.clear()
-        self.current_lr = getattr(self.cfg.TTA.SOLVER, 'BASE_LR', 0.001)
+        self.current_lr = self.cfg.TTA.SOLVER.BASE_LR
+        self.pred_step_end_dict.clear()
+        self.pending_dict.clear()
     
     def _copy_model_and_optimizer(self):
         model_state = deepcopy(self.model.state_dict())
@@ -256,28 +253,14 @@ class SimpleAdapter(nn.Module):
         self.output_adapter.eval()
     
 
-    def update_memory_buffer(self, targets: torch.Tensor, prediction: torch.Tensor):
-
-        batch_size = targets.shape[0]
-        
-        # Store only batch-level statistics (omit individual sample info for speed improvement)
-        seq_mse = F.mse_loss(prediction, targets).item()
-        
-        # Store only batch-wide average values
-        batch_info = {
-            'time_idx': self.current_time_idx,
-            'target_mean': targets.mean().item(),
-        }
-        self.sample_history.append(batch_info)
-        
-        self.current_time_idx += batch_size
+    def _push_history(self, target_mean: float, time_idx: int):
+        self.sample_history.append({
+            'time_idx': time_idx,
+            'target_mean': target_mean,
+        })
         self.step_count += 1
-        
-        if not self.adapters_enabled:
-            self.adapters_enabled = True
-        
-        return seq_mse
-    
+
+
     def _calculate_period_and_batch_size(self, enc_window_first):
 
         fft_result = torch.fft.rfft(enc_window_first - enc_window_first.mean(dim=0), dim=0)
@@ -297,26 +280,28 @@ class SimpleAdapter(nn.Module):
         batch_size = period + 1
         return period, batch_size, dominant_freq
 
-    def _get_individual_context_for_batch(self, batch_size, current_batch_idx):
+    def _get_context_vector(self):
 
         if len(self.sample_history) == 0:
-            return torch.zeros(batch_size, self.buffer_context_size, device='cuda')
-        
+            return torch.zeros(self.buffer_context_size, device='cuda')
+
         history_size = min(self.buffer_context_size, len(self.sample_history))
-        context_values = [self.sample_history[-(i+1)]['target_mean'] 
+        context_values = [self.sample_history[-(i+1)]['target_mean']
                          for i in range(history_size)]
-        
+
         if len(context_values) < self.buffer_context_size:
             last_val = context_values[-1] if context_values else 0.0
             context_values.extend([last_val] * (self.buffer_context_size - len(context_values)))
-        
-        context_tensor = torch.tensor(context_values, dtype=torch.float32, device='cuda')
-        return context_tensor.unsqueeze(0).expand(batch_size, -1) 
-    
+
+        return torch.tensor(context_values, dtype=torch.float32, device='cuda')
+
+    def _get_individual_context_for_batch(self, batch_size, current_batch_idx):
+        return self._get_context_vector().unsqueeze(0).expand(batch_size, -1)
+
+
     def _adaptive_learning_rate(self, current_loss: float, step: int, batch_idx: int = 0) -> float:
-        # Per-Batch Learning Rate Reset
         if step == 0 and self.per_batch_lr_reset:
-            self.current_lr = getattr(self.cfg.TTA.SOLVER, 'BASE_LR', 0.001)
+            self.current_lr = self.cfg.TTA.SOLVER.BASE_LR
             self.loss_history.append(current_loss)
             return self.current_lr
 
@@ -375,7 +360,6 @@ class SimpleAdapter(nn.Module):
                     self.csv_predictions.append(row_data)
     
     def _export_predictions_to_csv(self):
-        """Export stored predictions to CSV file"""
         if not self.csv_predictions:
             return
         
@@ -425,6 +409,126 @@ class SimpleAdapter(nn.Module):
         
         df.to_csv(csv_path, index=False)
     
+    def _run_adapt_steps(self, pred_const, ground_truth, context_data, steps,
+                         batch_idx, tag, loss_mask=None):
+
+        effective_steps = steps
+        if self.fast_adaptation:
+            effective_steps = min(steps, 5)
+
+        if loss_mask is not None:
+            mask = loss_mask.unsqueeze(-1)
+            denom = loss_mask.sum() * ground_truth.shape[-1]
+
+        last_pred = None
+        adapt_start = time.time()
+        for step in range(effective_steps):
+            step_start = time.time()
+
+            self.n_adapt += 1
+            self.switch_model_to_train()
+
+            forward_start = time.time()
+            adapted_pred = self.output_adapter(pred_const, context_data)
+            last_pred = adapted_pred.detach()
+            self.time_stats['adapter_forward'] += time.time() - forward_start
+            self.time_counts['adapter_forward'] += 1
+
+            loss_start = time.time()
+            if loss_mask is None:
+                loss = F.mse_loss(adapted_pred, ground_truth)
+            else:
+                loss = ((adapted_pred - ground_truth).pow(2) * mask).sum() / denom
+
+            if not hasattr(self, '_adapter_params'):
+                self._adapter_params = list(self.output_adapter.parameters())
+            l2_reg = sum(p.pow(2).sum() for p in self._adapter_params if p.requires_grad)
+            loss += self.l2_reg * l2_reg
+
+            self.time_stats['loss_computation'] += time.time() - loss_start
+            self.time_counts['loss_computation'] += 1
+
+            if self.adaptive_lr and self.fast_adaptation:
+                current_lr = self._adaptive_learning_rate(loss.item(), step, batch_idx)
+                for param_group in self.optimizer.param_groups:
+                    param_group['lr'] = current_lr
+
+            backward_start = time.time()
+            self.optimizer.zero_grad()
+            loss.backward()
+
+            if self.fast_adaptation:
+                max_norm = max(0.05, min(0.5, loss.item()))
+                torch.nn.utils.clip_grad_norm_(self.output_adapter.parameters(), max_norm=max_norm)
+            else:
+                torch.nn.utils.clip_grad_norm_(self.output_adapter.parameters(), max_norm=0.1)
+
+            self.optimizer.step()
+            self.time_stats['backward_update'] += time.time() - backward_start
+            self.time_counts['backward_update'] += 1
+
+            self.switch_model_to_eval()
+
+            if (self.fast_adaptation and step > 2 and len(self.loss_history) >= 2 and
+                abs(self.loss_history[-1] - self.loss_history[-2]) < self.convergence_threshold):
+                break
+
+            self.time_stats['per_adaptation_step'] += time.time() - step_start
+            self.time_counts['per_adaptation_step'] += 1
+
+        elapsed = time.time() - adapt_start
+        self.time_stats['total_adaptation'] += elapsed
+        self.time_counts['total_adaptation'] += 1
+        self.time_stats[f'{tag}_adaptation'] += elapsed
+        self.time_counts[f'{tag}_adaptation'] += 1
+        return last_pred
+
+    def _drain_observed_batches(self):
+
+        while self.pred_step_end_dict and \
+                self.cur_step >= self.pred_step_end_dict[min(self.pred_step_end_dict)]:
+            idx = min(self.pred_step_end_dict)
+            self.pred_step_end_dict.pop(idx)
+            cached_pred, cached_gt, ctx_vec, bsz, time_idx = self.pending_dict.pop(idx)
+
+            buffer_start = time.time()
+            self._push_history(cached_gt.mean().item(), time_idx)
+            self.time_stats['buffer_update'] += time.time() - buffer_start
+            self.time_counts['buffer_update'] += 1
+
+            if self.pogt:
+                self._run_adapt_steps(cached_pred, cached_gt,
+                                      ctx_vec.unsqueeze(0).expand(bsz, -1),
+                                      self.adapt_steps, idx, tag='full')
+
+    def _build_partial_mask(self, batch_size, pred_len):
+
+        mask = torch.zeros(batch_size, pred_len, dtype=torch.bool, device='cuda')
+        for j in range(batch_size):
+            obs_j = min(max(batch_size - 1 - j, 0), pred_len)
+            if obs_j > 0:
+                mask[j, :obs_j] = True
+        return mask
+
+    def _adapt_with_partial_ground_truth(self, pred_const, ground_truth, context_data,
+                                         batch_size, batch_idx):
+        pred_len = ground_truth.shape[1]
+        mask = self._build_partial_mask(batch_size, pred_len)
+        if not bool(mask.any()):
+            return None
+        return self._run_adapt_steps(pred_const, ground_truth, context_data,
+                                     self.partial_steps, batch_idx, tag='partial',
+                                     loss_mask=mask)
+
+    def _adjust_prediction(self, pred, pred_const, context_data, batch_size, n_observed):
+
+        with torch.no_grad():
+            pred_post = self.output_adapter(pred_const, context_data)
+        for i in range(batch_size - 1):
+            start = max(n_observed - i, 0)
+            pred[i, start:] = pred_post[i, start:]
+        return pred
+
     @torch.enable_grad()
     def adapt_simple(self):
         batch_start = 0
@@ -451,7 +555,7 @@ class SimpleAdapter(nn.Module):
                     self.time_stats['paas_period_calculation'] += time.time() - period_start
                     self.time_counts['paas_period_calculation'] += 1
                 else:
-                    batch_size = getattr(self.cfg.TTA.COSA, 'BATCH_SIZE', 64)
+                    batch_size = self.batch_size
                     calculated_batch_size = batch_size
                 
                 batch_end = batch_start + batch_size
@@ -480,21 +584,42 @@ class SimpleAdapter(nn.Module):
                 
                 pred_start = time.time()
                 pred, ground_truth = forecast(self.cfg, batch_inputs, self.model, self.norm_module)
-                original_pred = pred.clone()
+                original_pred = pred.detach()
                 self.time_stats['base_prediction'] += time.time() - pred_start
                 self.time_counts['base_prediction'] += 1
 
-                if self.adapters_enabled:
-                    context_start = time.time()
-                    context_data = self._get_individual_context_for_batch(batch_size, batch_idx)
-                    self.time_stats['context_generation'] += time.time() - context_start
-                    self.time_counts['context_generation'] += 1
+                self._drain_observed_batches()
 
-                    final_start = time.time()
-                    with torch.no_grad():
-                        pred = self.output_adapter(pred, context_data)
-                    self.time_stats['final_prediction'] += time.time() - final_start
-                    self.time_counts['final_prediction'] += 1
+                context_start = time.time()
+                ctx_vec = self._get_context_vector()
+                context_data = ctx_vec.unsqueeze(0).expand(batch_size, -1)
+                self.time_stats['context_generation'] += time.time() - context_start
+                self.time_counts['context_generation'] += 1
+
+                final_start = time.time()
+                with torch.no_grad():
+                    pred = self.output_adapter(original_pred, context_data)
+                self.time_stats['final_prediction'] += time.time() - final_start
+                self.time_counts['final_prediction'] += 1
+
+                n_observed = min(batch_size - 1, self.cfg.DATA.PRED_LEN)
+
+                self.pred_step_end_dict[batch_idx] = self.cur_step + self.cfg.DATA.PRED_LEN
+                self.pending_dict[batch_idx] = (
+                    original_pred, ground_truth, ctx_vec, batch_size, self.current_time_idx
+                )
+
+                if self.partial_adapt and n_observed > 0:
+                    adapted_pred = self._adapt_with_partial_ground_truth(
+                        original_pred, ground_truth, context_data,
+                        batch_size, batch_idx
+                    )
+                    if adapted_pred is not None:
+                        pred = adapted_pred
+                    if self.adjust_pred:
+                        pred = self._adjust_prediction(
+                            pred.clone(), original_pred, context_data, batch_size, n_observed
+                        )
 
                 if self.save_csv:
                     self._save_batch_predictions_to_csv(original_pred, pred, ground_truth, batch_idx)
@@ -508,72 +633,7 @@ class SimpleAdapter(nn.Module):
                 self.mse_all.append(mse)
                 self.mae_all.append(mae)
 
-                buffer_start = time.time()
-                self.update_memory_buffer(ground_truth, original_pred)
-                self.time_stats['buffer_update'] += time.time() - buffer_start
-                self.time_counts['buffer_update'] += 1
-
-                if self.adapters_enabled:
-                    context_data = self._get_individual_context_for_batch(batch_size, batch_idx)
-
-                    effective_steps = self.adapt_steps
-                    if self.fast_adaptation:
-                        effective_steps = min(self.adapt_steps, 5)
-
-                    adapt_start = time.time()
-                    for step in range(effective_steps):
-                        step_start = time.time()
-
-                        self.n_adapt += 1
-                        self.switch_model_to_train()
-
-                        forward_start = time.time()
-                        adapted_pred = self.output_adapter(original_pred, context_data)
-                        self.time_stats['adapter_forward'] += time.time() - forward_start
-                        self.time_counts['adapter_forward'] += 1
-
-                        loss_start = time.time()
-                        loss = F.mse_loss(adapted_pred, ground_truth)
-
-                        if not hasattr(self, '_adapter_params'):
-                            self._adapter_params = list(self.output_adapter.parameters())
-                        l2_reg = sum(p.pow(2).sum() for p in self._adapter_params if p.requires_grad)
-                        loss += 1e-4 * l2_reg
-
-                        self.time_stats['loss_computation'] += time.time() - loss_start
-                        self.time_counts['loss_computation'] += 1
-
-                        if self.adaptive_lr and self.fast_adaptation:
-                            current_lr = self._adaptive_learning_rate(loss.item(), step, batch_idx)
-                            for param_group in self.optimizer.param_groups:
-                                param_group['lr'] = current_lr
-
-                        backward_start = time.time()
-                        self.optimizer.zero_grad()
-                        loss.backward()
-
-                        if self.fast_adaptation:
-                            max_norm = max(0.05, min(0.5, loss.item()))
-                            torch.nn.utils.clip_grad_norm_(self.output_adapter.parameters(), max_norm=max_norm)
-                        else:
-                            torch.nn.utils.clip_grad_norm_(self.output_adapter.parameters(), max_norm=0.1)
-
-                        self.optimizer.step()
-                        self.time_stats['backward_update'] += time.time() - backward_start
-                        self.time_counts['backward_update'] += 1
-
-                        self.switch_model_to_eval()
-
-                        if (self.fast_adaptation and step > 2 and len(self.loss_history) >= 2 and
-                            abs(self.loss_history[-1] - self.loss_history[-2]) < self.convergence_threshold):
-                            break
-
-                        self.time_stats['per_adaptation_step'] += time.time() - step_start
-                        self.time_counts['per_adaptation_step'] += 1
-
-                    self.time_stats['total_adaptation'] += time.time() - adapt_start
-                    self.time_counts['total_adaptation'] += 1
-                
+                self.current_time_idx += batch_size
                 batch_start = batch_end
                 batch_idx += 1
         
@@ -624,13 +684,20 @@ class SimpleAdapter(nn.Module):
             "total_adapter_operation_ms": round(adapter_total * 1000, 3)
         }
         
-        time_statistics["adaptation_training"] = {
+        adaptation_training = {
             "loss_computation_ms": round(avg_times.get('loss_computation', 0) * 1000, 3),
             "backward_update_ms": round(avg_times.get('backward_update', 0) * 1000, 3),
             "per_adaptation_step_ms": round(avg_times.get('per_adaptation_step', 0) * 1000, 3),
             "total_per_batch_ms": round(avg_times.get('total_adaptation', 0) * 1000, 3),
-            "adaptation_steps": self.adapt_steps
+            "adaptation_steps": self.adapt_steps,
+            "pogt": bool(self.pogt),
+            "full_gt_adaptation_ms": round(avg_times.get('full_adaptation', 0) * 1000, 3),
+            "full_gt_adaptation_count": int(self.time_counts.get('full_adaptation', 0)),
+            "partial_gt_adaptation_ms": round(avg_times.get('partial_adaptation', 0) * 1000, 3),
+            "partial_gt_adaptation_count": int(self.time_counts.get('partial_adaptation', 0)),
+            "pending_at_teardown": len(self.pending_dict),
         }
+        time_statistics["adaptation_training"] = adaptation_training
         
         other_ops = {
             "base_model_prediction_ms": round(avg_times.get('base_prediction', 0) * 1000, 3),

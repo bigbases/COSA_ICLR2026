@@ -35,9 +35,6 @@ def build_norm_module(cfg):
     elif norm_module_name == "SAN":
         from models.Statistics_prediction import Statistics_prediction
         norm_module = Statistics_prediction(cfg)
-    elif norm_module_name == "DishTS":
-        from models.DishTS import DishTS
-        norm_module = DishTS(cfg)
     else:
         raise ValueError
 

@@ -13,8 +13,6 @@ for MODEL in "${MODELS[@]}"; do
     for PRED_LEN in "${PRED_LENS[@]}"; do
       CHECKPOINT_DIR="./checkpoints/${MODEL}/${DATASET}_${PRED_LEN}/"
 
-      echo "학습: MODEL=${MODEL}, DATASET=${DATASET}, PRED_LEN=${PRED_LEN}"
-
       python main.py \
         DATA.NAME ${DATASET} \
         DATA.PRED_LEN ${PRED_LEN} \

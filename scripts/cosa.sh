@@ -1,15 +1,20 @@
 #!/bin/bash
 
+export CUDA_VISIBLE_DEVICES=0
+
 MODELS=("DLinear" "FreTS" "iTransformer" "MICN" "OLS" "PatchTST")
 DATASETS=("ETTh1" "ETTh2" "ETTm1" "ETTm2" "exchange_rate" "weather")
 PRED_LENS=(96 192 336 720)
 
-# SIMPLE Adapter Basic Configuration
+# COSA Adapter Basic Configuration
 BUFFER_CONTEXT_SIZE=10
 STEPS=3
 BATCH_SIZE=48
 
-# PAAS  Configuration
+# Adapter Architecture
+ADAPTER_TYPE=Linear
+
+# PAAS Configuration
 PAAS=True
 PERIOD_N=1
 
@@ -19,17 +24,22 @@ ADAPTIVE_LR=True
 PER_BATCH_LR_RESET=True
 MAX_LR=0.005
 MIN_LR=0.0001
- 
+
+POGT=True
+PARTIAL_ADAPT=True
+ADJUST_PRED=True
 
 for MODEL in "${MODELS[@]}"; do
   for DATASET in "${DATASETS[@]}"; do
     for PRED_LEN in "${PRED_LENS[@]}"; do
       CHECKPOINT_DIR="./checkpoints/${MODEL}/${DATASET}_${PRED_LEN}/"
-      RESULT_DIR="./results/SIMPLE/"
-      
-      OUTPUT="./results/summary/SIMPLE/${MODEL}/${DATASET}/${PRED_LEN}.txt"
+      RESULT_DIR="./results/COSA/"
 
-      python main.py \
+      OUTPUT="./results/summary/COSA/${MODEL}/${DATASET}/${PRED_LEN}.txt"
+      mkdir -p "$(dirname "${OUTPUT}")"
+
+      ../.venv/bin/python main.py \
+        DATA.BASE_DIR ../data/ \
         DATA.NAME ${DATASET} \
         DATA.PRED_LEN ${PRED_LEN} \
         MODEL.NAME ${MODEL} \
@@ -39,14 +49,18 @@ for MODEL in "${MODELS[@]}"; do
         TTA.ENABLE True \
         TTA.SOLVER.BASE_LR 0.001 \
         TTA.SOLVER.WEIGHT_DECAY 0.0001 \
-        TTA.SIMPLE.BATCH_SIZE ${BATCH_SIZE} \
-        TTA.SIMPLE.STEPS ${STEPS} \
-        TTA.SIMPLE.BUFFER_CONTEXT_SIZE ${BUFFER_CONTEXT_SIZE} \
-        TTA.SIMPLE.FAST_ADAPTATION ${FAST_ADAPTATION} \
-        TTA.SIMPLE.PER_BATCH_LR_RESET ${PER_BATCH_LR_RESET} \
-        TTA.SIMPLE.ADAPTIVE_LR ${ADAPTIVE_LR} \
-        TTA.SIMPLE.PAAS ${PAAS} \
-        TTA.SIMPLE.PERIOD_N ${PERIOD_N} \
+        TTA.COSA.BATCH_SIZE ${BATCH_SIZE} \
+        TTA.COSA.STEPS ${STEPS} \
+        TTA.COSA.BUFFER_CONTEXT_SIZE ${BUFFER_CONTEXT_SIZE} \
+        TTA.COSA.ADAPTER_TYPE ${ADAPTER_TYPE} \
+        TTA.COSA.FAST_ADAPTATION ${FAST_ADAPTATION} \
+        TTA.COSA.PER_BATCH_LR_RESET ${PER_BATCH_LR_RESET} \
+        TTA.COSA.ADAPTIVE_LR ${ADAPTIVE_LR} \
+        TTA.COSA.PAAS ${PAAS} \
+        TTA.COSA.PERIOD_N ${PERIOD_N} \
+        TTA.COSA.POGT ${POGT} \
+        TTA.COSA.PARTIAL_ADAPT ${PARTIAL_ADAPT} \
+        TTA.COSA.ADJUST_PRED ${ADJUST_PRED} \
         RESULT_DIR ${RESULT_DIR} > ${OUTPUT}
     done
   done

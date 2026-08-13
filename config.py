@@ -23,11 +23,9 @@ _C = CN()
 # random seed number
 _C.SEED = 0
 # number of gpus per node
-_C.NUM_GPUS = 8
 _C.VISIBLE_DEVICES = 0
 # directory to save result txt file
 _C.RESULT_DIR = 'results/'
-_C.NORMALIZE = 'NST'
 
 _C.DATA_LOADER = CN()
 _C.DATA_LOADER.NUM_WORKERS = 2
@@ -54,14 +52,12 @@ _C.DATA.STATION_TYPE = 'adaptive'  # Used only when SAN is ENABLED
 
 _C.TRAIN = CN()
 _C.TRAIN.ENABLE = False
-_C.TRAIN.SPLIT = 'train'
 _C.TRAIN.BATCH_SIZE = 128
 _C.TRAIN.SHUFFLE = True
 _C.TRAIN.DROP_LAST = True
 # directory to save checkpoints
 _C.TRAIN.CHECKPOINT_DIR = 'results/'
 # path to checkpoint to resume training
-_C.TRAIN.RESUME = ''
 # epoch period to evaluate on a validation set
 _C.TRAIN.EVAL_PERIOD = 5
 # iteration frequency to print progress meter
@@ -70,15 +66,12 @@ _C.TRAIN.BEST_METRIC_INITIAL = float("inf")
 _C.TRAIN.BEST_LOWER = True
 
 _C.VAL = CN()
-_C.VAL.SPLIT = 'val'
 _C.VAL.BATCH_SIZE = 256
 _C.VAL.SHUFFLE = False
 _C.VAL.DROP_LAST = False
-_C.VAL.VIS = False
 
 _C.TEST = CN()
 _C.TEST.ENABLE = True
-_C.TEST.SPLIT = 'test'
 _C.TEST.BATCH_SIZE = 256
 _C.TEST.SHUFFLE = False
 _C.TEST.DROP_LAST = False
@@ -86,7 +79,6 @@ _C.TEST.DROP_LAST = False
 _C.TTA = CN()
 _C.TTA.ENABLE = False
 _C.TTA.MODULE_NAMES_TO_ADAPT = 'cali'  # all, norm, etc
-_C.TTA.LOG = False
 _C.TTA.SOLVER = CN()
 _C.TTA.SOLVER.OPTIMIZING_METHOD = 'adam'
 _C.TTA.SOLVER.BASE_LR = 0.005
@@ -124,20 +116,15 @@ _C.TTA.PETSA.LOSS_ALPHA = 0.1
 _C.TTA.COSA = CN()
 _C.TTA.COSA.BATCH_SIZE = 25
 _C.TTA.COSA.STEPS = 20
-_C.TTA.COSA.BUFFER_SIZE = 10
 _C.TTA.COSA.BUFFER_CONTEXT_SIZE = 5
-_C.TTA.COSA.ADAPT_FREQUENCY = 50                # N 스텝마다 강제 적응
 
 # Fast Adaptation Optimization Settings
 _C.TTA.COSA.FAST_ADAPTATION = True              # Enable fast adaptation optimization
 _C.TTA.COSA.ADAPTIVE_LR = True                  # Enable adaptive learning rate adjustment
 _C.TTA.COSA.MAX_LR = 0.005                      # Maximum learning rate
 _C.TTA.COSA.MIN_LR = 0.0001                     # Minimum learning rate
-_C.TTA.COSA.MOMENTUM_FACTOR = 0.9               # Momentum factor for convergence acceleration
 _C.TTA.COSA.CONVERGENCE_THRESHOLD = 1e-4        # Early stopping convergence threshold
 _C.TTA.COSA.VAR_WISE_GATING = True              # Enable variable-wise gating
-_C.TTA.COSA.ADAPTER_LAYERS = 1                  # Number of FC layers in adapter (1 or 2)
-_C.TTA.COSA.HIDDEN_DIM = 64                     # Hidden dimension for 2-layer adapter
 _C.TTA.COSA.PER_BATCH_LR_RESET = True           # Reset learning rate at the start of each batch
 
 # CSV Export Settings
@@ -145,6 +132,18 @@ _C.TTA.COSA.SAVE_CSV = False                    # Enable detailed CSV export of 
 _C.TTA.COSA.SAVE_PAAS_CSV = False               # Enable CSV export of PAAS batch size information
 _C.TTA.COSA.PAAS = False
 _C.TTA.COSA.PERIOD_N = 1
+
+_C.TTA.COSA.POGT = True                         # Replay each batch on its full horizon once observed
+_C.TTA.COSA.PARTIAL_ADAPT = True                # Adapt on the observed horizon prefix at batch arrival
+_C.TTA.COSA.PARTIAL_STEPS = 0                   # Steps for partial adaptation (0 -> reuse STEPS)
+_C.TTA.COSA.ADJUST_PRED = True                  # Splice post-partial-adaptation suffix into the emitted pred (TAFAS default)
+_C.TTA.COSA.L2_REG = 1e-4                       # L2 penalty on adapter params during adaptation
+
+# Adapter Architecture
+# 'Linear': single nn.Linear (the original COSA adapter).
+# 'MLP'   : Linear -> Tanh -> Dropout(0.1) -> Linear, width HIDDEN_DIM.
+_C.TTA.COSA.ADAPTER_TYPE = 'Linear'
+_C.TTA.COSA.HIDDEN_DIM = 64                     # Hidden width, used by ADAPTER_TYPE='MLP' only
 
 ## DynaTTA: Dynamic Test-Time Adaptation
 _C.TTA.DYNATTA = CN()
@@ -194,7 +193,7 @@ _C.MODEL.alpha = 0.000001
 
 _C.NORM_MODULE = CN()
 _C.NORM_MODULE.ENABLE = False  # NST
-_C.NORM_MODULE.NAME = 'SAN'  # SAN, RevIN, DishTS
+_C.NORM_MODULE.NAME = 'SAN'  # SAN, RevIN
 
 _C.SAN = CN()
 _C.SAN.RESULT_DIR = 'results/station/'
@@ -222,11 +221,6 @@ _C.REVIN.RESULT_DIR = 'results/revin/'
 _C.REVIN.TRAIN = CN()
 _C.REVIN.TRAIN.CHECKPOINT_DIR = 'results/revin/'
 
-_C.DISHTS = CN()
-_C.DISHTS.INIT = 'standard'  # standard, avg, uniform
-_C.DISHTS.RESULT_DIR = 'results/dishts/'
-_C.DISHTS.TRAIN = CN()
-_C.DISHTS.TRAIN.CHECKPOINT_DIR = 'results/dishts/'
 
 _C.SOLVER = CN()
 _C.SOLVER.START_EPOCH = 0
@@ -254,6 +248,6 @@ def get_norm_module_cfg(cfg):
 
 
 def get_norm_method(cfg):
-    assert cfg.NORM_MODULE.NAME in ('RevIN', 'SAN', 'DishTS')
+    assert cfg.NORM_MODULE.NAME in ('RevIN', 'SAN')
     norm_method = cfg.NORM_MODULE.NAME if cfg.NORM_MODULE.ENABLE else 'NST'
     return norm_method

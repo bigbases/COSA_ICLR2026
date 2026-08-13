@@ -37,8 +37,9 @@ def main():
     
     cfg.RESULT_DIR = os.path.join(cfg.RESULT_DIR, cfg.TRAIN.CHECKPOINT_DIR.split('./checkpoints/')[-1])
     
-    if not os.path.exists(cfg.RESULT_DIR):
-        os.makedirs(cfg.RESULT_DIR)
+    # exist_ok: RESULT_DIR contains '..' segments, so makedirs walks through
+    # directories that may already exist even when the joined path does not.
+    os.makedirs(cfg.RESULT_DIR, exist_ok=True)
 
 
     # select cuda devices
@@ -76,16 +77,21 @@ def main():
             adapter = petsa.build_adapter(cfg, model, norm_module=norm_module)
             adapter.adapt()
             adapter.count_parameters()
-        elif 'SIMPLE' in cfg.RESULT_DIR:
-            # print("SIMPLE ADAPTER")
-            adapter = cosa.build_adapter(cfg, model, norm_module=norm_module)
-            adapter.adapt()
-            adapter.count_parameters()
         elif 'DYNATTA' in cfg.RESULT_DIR:
             # print("DYNATTA ADAPTER")
             adapter = dynatta.build_adapter(cfg, model, norm_module=norm_module)
             adapter.adapt()
             adapter.count_parameters()
+        elif 'COSA' in cfg.RESULT_DIR or 'SIMPLE' in cfg.RESULT_DIR:
+            # print("COSA / SIMPLE ADAPTER")
+            adapter = cosa.build_adapter(cfg, model, norm_module=norm_module)
+            adapter.adapt()
+            adapter.count_parameters()
+        else:
+            raise ValueError(
+                f"TTA.ENABLE is True but RESULT_DIR={cfg.RESULT_DIR!r} matches no adapter. "
+                "It must contain one of: TAFAS, PETSA, DYNATTA, COSA/SIMPLE."
+            )
 
 
     if cfg.TEST.ENABLE:

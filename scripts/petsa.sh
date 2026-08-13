@@ -22,8 +22,6 @@ for MODEL in "${MODELS[@]}"; do
       RESULT_DIR="./results/PETSA/"
       OUTPUT="./results/summary/PETSA/${MODEL}/${DATASET}/${PRED_LEN}.txt"
 
-      echo "실행: MODEL=${MODEL}, DATASET=${DATASET}, PRED_LEN=${PRED_LEN}"
-
       python main.py \
         DATA.NAME ${DATASET} \
         DATA.PRED_LEN ${PRED_LEN} \
